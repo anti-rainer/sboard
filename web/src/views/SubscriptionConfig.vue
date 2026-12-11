@@ -312,8 +312,9 @@
                       <div class="col-md-3">
                         <label class="form-label">stack</label>
                         <select class="form-select" v-model="editingMihomo.config.tun.stack">
-                          <option value="mixed">mixed</option>
+                          <option value="">自动（默认 mips）</option>
                           <option value="mips">mips</option>
+                          <option value="mixed">mixed</option>
                           <option value="gvisor">gvisor</option>
                           <option value="system">system</option>
                         </select>
@@ -1867,7 +1868,7 @@ const getDefaultMihomoConfig = (): MihomoConfig => ({
     tun: {
       enable: true,
       device: 'meta',
-      stack: 'gvisor',
+      stack: '',
       dnsHijack: 'any:53\ntcp://any:53',
       udpTimeout: 300,
       autoRoute: true,
