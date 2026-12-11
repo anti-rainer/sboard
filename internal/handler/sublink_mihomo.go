@@ -639,10 +639,9 @@ func buildMihomoBaseConfig(cfg *MihomoSubscriptionConfig) map[string]interface{}
 	}
 
 	// TUN
-	config["tun"] = map[string]interface{}{
+	tun := map[string]interface{}{
 		"enable":                c.Tun.Enable,
 		"device":                c.Tun.Device,
-		"stack":                 c.Tun.Stack,
 		"dns-hijack":            parseDnsHijackString(c.Tun.DnsHijack),
 		"udp-timeout":           c.Tun.UdpTimeout,
 		"auto-route":            c.Tun.AutoRoute,
@@ -650,6 +649,15 @@ func buildMihomoBaseConfig(cfg *MihomoSubscriptionConfig) map[string]interface{}
 		"auto-detect-interface": c.Tun.AutoDetectInterface,
 		"strict-route":          c.Tun.StrictRoute,
 	}
+	// mihomo 不像 sing-box 可以留空：实测 1.19.34 对 stack:'' 直接报
+	// 「invalid tun stack」拒载，而完全不写这个键是合法的，会用 mihomo
+	// 自己的默认栈（1.19.32 起为 mips，之前是 mixed）。
+	// 所以空值必须省略整个键，不能写空字符串。
+	// 合法取值实测：mixed / mips / gvisor / system（大小写不敏感）。
+	if stack := strings.TrimSpace(c.Tun.Stack); stack != "" {
+		tun["stack"] = stack
+	}
+	config["tun"] = tun
 
 	// DNS
 	dns := map[string]interface{}{

@@ -312,9 +312,10 @@
                       <div class="col-md-3">
                         <label class="form-label">stack</label>
                         <select class="form-select" v-model="editingMihomo.config.tun.stack">
+                          <option value="mixed">mixed</option>
+                          <option value="mips">mips</option>
                           <option value="gvisor">gvisor</option>
                           <option value="system">system</option>
-                          <option value="mixed">mixed</option>
                         </select>
                       </div>
                       <div class="col-md-3">
