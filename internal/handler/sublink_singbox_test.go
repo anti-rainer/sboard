@@ -56,9 +56,9 @@ func TestTunInboundOmitsWhitespaceStack(t *testing.T) {
 	}
 }
 
-// 显式选值必须原样写入，供老客户端使用。
+// 显式选值必须原样写入，供老客户端使用（mixed 除外，它被归一化为省略）。
 func TestTunInboundKeepsExplicitStack(t *testing.T) {
-	for _, v := range []string{"gvisor", "system", "mixed"} {
+	for _, v := range []string{"gvisor", "system"} {
 		tpl := &SingBoxInboundConfig{Stack: v, MTU: 9000}
 		raw, err := json.Marshal(buildSingBoxTunInbound(tpl))
 		if err != nil {
@@ -80,6 +80,38 @@ func TestTunInboundTrimsStack(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"stack":"gvisor"`) {
 		t.Errorf("应写入去空格后的 gvisor，实际: %s", raw)
+	}
+}
+
+// mixed 与省略在 1.14 上行为等价，必须归一化成省略。
+//
+// 依据 sing-tun 的 NewStack：case "" 分支在 with_gvisor 且未启用 GSO 时返回
+// NewMixed，与 case "mixed" 完全一致。归一化后 1.14 行为不变，
+// 1.15 则省掉一条弃用警告（1.15 对 mixed/gvisor/system 一视同仁地告警）。
+func TestTunInboundTreatsMixedAsDefault(t *testing.T) {
+	for _, v := range []string{"mixed", "Mixed", "MIXED", "  mixed  "} {
+		tpl := &SingBoxInboundConfig{Stack: v, MTU: 9000}
+		raw, err := json.Marshal(buildSingBoxTunInbound(tpl))
+		if err != nil {
+			t.Fatalf("序列化失败: %v", err)
+		}
+		if strings.Contains(string(raw), "stack") {
+			t.Errorf("stack=%q 应归一化为省略，实际: %s", v, raw)
+		}
+	}
+}
+
+// gvisor / system 在 1.14 上行为与 mixed 不同，属用户显式意图，不能归一化。
+func TestTunInboundKeepsNonDefaultStacks(t *testing.T) {
+	for _, v := range []string{"gvisor", "system"} {
+		tpl := &SingBoxInboundConfig{Stack: v, MTU: 9000}
+		raw, err := json.Marshal(buildSingBoxTunInbound(tpl))
+		if err != nil {
+			t.Fatalf("序列化失败: %v", err)
+		}
+		if !strings.Contains(string(raw), `"stack":"`+v+`"`) {
+			t.Errorf("stack=%q 必须保留，实际: %s", v, raw)
+		}
 	}
 }
 

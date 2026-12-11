@@ -953,20 +953,20 @@ func buildSingBoxTunInbound(tpl *SingBoxInboundConfig) *OrderedMap {
 	inbound.Set("mtu", tpl.MTU)
 	inbound.Set("address", addresses)
 
-	// stack 只在用户显式选择时写入。
+	// stack 只在用户显式选了「非默认」值时写入。
 	//
 	// sing-box 1.15.0 起用自研 TCP/IP 栈取代 gvisor/mixed/system，stack 选项
-	// 已弃用、1.17.0 移除。实测（1.14.4 / 1.15.0-alpha.18）三种写法：
-	//   省略        -> 两版都通过，1.15 无警告，走新栈
-	//   ""          -> 两版都通过、无警告（空值被抓的是默认分支，不是非法值）
-	//   mixed/gvisor-> 两版都通过，但 1.15 会打 WARN 弃用警告
-	// 所以这里留空即省略，既避开警告，也让 1.15 用上性能更好的新栈。
+	// 已弃用、1.17.0 移除。实测 1.14.9 与 1.15.0-alpha.18：
+	//   省略 / ""    -> 两版都通过，1.15 无警告（走内置新栈）
+	//   mixed/gvisor/system -> 两版都通过，但 1.15 打同一条 WARN 弃用警告
 	//
-	// 不写 stack 时两边的语义都正确：
-	//   - 1.14 官方构建：with_gvisor 且未启用 GSO 时回落 mixed，
-	//     与原先硬写 mixed 等价（sing-tun NewStack 的 case "" 分支）
-	//   - 1.15+：使用内置新栈
-	if stack := strings.TrimSpace(tpl.Stack); stack != "" {
+	// mixed 与省略等价，所以归一化掉：sing-tun 的 NewStack 对 "" 的判断是
+	// 「with_gvisor 且未启用 GSO → NewMixed」，与直接写 mixed 一致，
+	// 1.14 上行为不变，1.15 上白赚一条警告的消失。
+	// gvisor / system 在 1.14 上行为确实不同，属用户显式选择，保留不动，
+	// 由界面提示该值在 1.15+ 已弃用。
+	stack := strings.TrimSpace(tpl.Stack)
+	if stack != "" && !strings.EqualFold(stack, "mixed") {
 		inbound.Set("stack", stack)
 	}
 
