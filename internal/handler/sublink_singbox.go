@@ -234,24 +234,7 @@ func generateSingBoxSubscription(servers []ServerWithNodes, nodeConfigs map[uint
 
 	// 5. Inbounds (TUN)
 	if tpl.Inbound.TunEnable {
-		addresses := []string{}
-		if tpl.Inbound.AddressIPv4 != "" {
-			addresses = append(addresses, tpl.Inbound.AddressIPv4)
-		}
-		if tpl.Inbound.AddressIPv6 != "" {
-			addresses = append(addresses, tpl.Inbound.AddressIPv6)
-		}
-		inbound := NewOrderedMap()
-		inbound.Set("type", "tun")
-		inbound.Set("tag", "tun-in")
-		inbound.Set("interface_name", tpl.Inbound.InterfaceName)
-		inbound.Set("mtu", tpl.Inbound.MTU)
-		inbound.Set("address", addresses)
-		inbound.Set("stack", tpl.Inbound.Stack)
-		inbound.Set("auto_route", tpl.Inbound.AutoRoute)
-		inbound.Set("auto_redirect", tpl.Inbound.AutoRedirect)
-		inbound.Set("strict_route", tpl.Inbound.StrictRoute)
-		config.Set("inbounds", []*OrderedMap{inbound})
+		config.Set("inbounds", []*OrderedMap{buildSingBoxTunInbound(&tpl.Inbound)})
 	}
 
 	// 6. Outbounds
@@ -948,4 +931,47 @@ func buildSingBoxOutboundFromExternal(ext *database.ExternalNode) SingBoxOutboun
 		outbound["password"] = ext.Password
 	}
 	return outbound
+}
+
+// buildSingBoxTunInbound 构造订阅配置里的 TUN 入站。
+//
+// 抽成独立函数是为了能直接对 stack 的写入行为做单测 —— 这段逻辑嵌在
+// generateSingBoxSubscription 里时只能靠整份配置快照比对，很容易漏。
+func buildSingBoxTunInbound(tpl *SingBoxInboundConfig) *OrderedMap {
+	addresses := []string{}
+	if tpl.AddressIPv4 != "" {
+		addresses = append(addresses, tpl.AddressIPv4)
+	}
+	if tpl.AddressIPv6 != "" {
+		addresses = append(addresses, tpl.AddressIPv6)
+	}
+
+	inbound := NewOrderedMap()
+	inbound.Set("type", "tun")
+	inbound.Set("tag", "tun-in")
+	inbound.Set("interface_name", tpl.InterfaceName)
+	inbound.Set("mtu", tpl.MTU)
+	inbound.Set("address", addresses)
+
+	// stack 只在用户显式选择时写入。
+	//
+	// sing-box 1.15.0 起用自研 TCP/IP 栈取代 gvisor/mixed/system，stack 选项
+	// 已弃用、1.17.0 移除。实测（1.14.4 / 1.15.0-alpha.18）三种写法：
+	//   省略        -> 两版都通过，1.15 无警告，走新栈
+	//   ""          -> 两版都通过、无警告（空值被抓的是默认分支，不是非法值）
+	//   mixed/gvisor-> 两版都通过，但 1.15 会打 WARN 弃用警告
+	// 所以这里留空即省略，既避开警告，也让 1.15 用上性能更好的新栈。
+	//
+	// 不写 stack 时两边的语义都正确：
+	//   - 1.14 官方构建：with_gvisor 且未启用 GSO 时回落 mixed，
+	//     与原先硬写 mixed 等价（sing-tun NewStack 的 case "" 分支）
+	//   - 1.15+：使用内置新栈
+	if stack := strings.TrimSpace(tpl.Stack); stack != "" {
+		inbound.Set("stack", stack)
+	}
+
+	inbound.Set("auto_route", tpl.AutoRoute)
+	inbound.Set("auto_redirect", tpl.AutoRedirect)
+	inbound.Set("strict_route", tpl.StrictRoute)
+	return inbound
 }
