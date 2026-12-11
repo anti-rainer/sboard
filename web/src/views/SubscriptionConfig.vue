@@ -723,20 +723,6 @@
                         <input type="text" class="form-control" v-model="editingSingBox.config.inbound.interfaceName" placeholder="momo">
                       </div>
                       <div class="col-md-4">
-                        <label class="form-label">协议栈</label>
-                        <select class="form-select" v-model="editingSingBox.config.inbound.stack">
-                          <option value="">自动（推荐）</option>
-                          <option value="gvisor">gVisor</option>
-                          <option value="system">System</option>
-                          <option value="mixed">Mixed</option>
-                        </select>
-                        <div class="form-text">
-                          自动：1.15 起使用内置新栈（性能最好），1.14 等价于 Mixed。
-                          Mixed / gVisor / System 在 sing-box 1.15+ 已弃用（1.17 移除），
-                          保留只为兼容老客户端；选 Mixed 生成时会自动按「自动」处理。
-                        </div>
-                      </div>
-                      <div class="col-md-4">
                         <label class="form-label">MTU</label>
                         <input type="number" class="form-control" v-model.number="editingSingBox.config.inbound.mtu" placeholder="9000">
                       </div>
@@ -1748,7 +1734,6 @@ interface SingBoxConfig {
     inbound: {
       tunEnable: boolean
       interfaceName: string
-      stack: string
       mtu: number
       addressIpv4: string
       addressIpv6: string
@@ -1989,8 +1974,6 @@ const getDefaultSingBoxConfig = (): SingBoxConfig => ({
     inbound: {
       tunEnable: true,
       interfaceName: 'sing',
-      // 留空：1.15 走内置新栈，1.14 等价于 mixed。该字段已弃用，1.17 移除。
-      stack: '',
       mtu: 9000,
       addressIpv4: '172.18.0.1/30',
       addressIpv6: 'fdfe:dcba:9876::1/126',

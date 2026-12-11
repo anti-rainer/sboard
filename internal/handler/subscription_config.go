@@ -167,7 +167,11 @@ type SingBoxSubscriptionConfig struct {
 	Config      SingBoxConfigTemplate `json:"config"`
 }
 
-// SingBoxConfigTemplate SingBox 配置模板（1.14）
+// SingBoxConfigTemplate SingBox 配置模板。
+//
+// 生成端面向 sing-box 1.15+：TUN 的 stack 字段已随 1.15.0 弃用而移除，
+// 其余段落的字段都是 1.14 引入、1.15 继续沿用的稳定接口。
+// 单个字段注释里的「1.14」标注的是该字段的引入版本，不代表上限。
 type SingBoxConfigTemplate struct {
 	Log            SingBoxLogConfig          `json:"log"`
 	DNS            SingBoxDNSConfig          `json:"dns"`
@@ -238,13 +242,15 @@ type SingBoxDNSRule struct {
 type SingBoxInboundConfig struct {
 	TunEnable     bool   `json:"tunEnable"`
 	InterfaceName string `json:"interfaceName"`
-	Stack         string `json:"stack"`
-	MTU           int    `json:"mtu"`
-	AddressIPv4   string `json:"addressIpv4"`
-	AddressIPv6   string `json:"addressIpv6"`
-	AutoRoute     bool   `json:"autoRoute"`
-	AutoRedirect  bool   `json:"autoRedirect"`
-	StrictRoute   bool   `json:"strictRoute"`
+	// 无 Stack 字段：sing-box 1.15 起 TUN 协议栈由内置实现接管，
+	// gvisor/mixed/system 已弃用（1.17 移除）。旧模板里的 stack 键
+	// 反序列化时被忽略，下次保存即消失。
+	MTU          int    `json:"mtu"`
+	AddressIPv4  string `json:"addressIpv4"`
+	AddressIPv6  string `json:"addressIpv6"`
+	AutoRoute    bool   `json:"autoRoute"`
+	AutoRedirect bool   `json:"autoRedirect"`
+	StrictRoute  bool   `json:"strictRoute"`
 }
 
 // SingBoxOutboundGroup SingBox 策略组（支持 selector 类型）

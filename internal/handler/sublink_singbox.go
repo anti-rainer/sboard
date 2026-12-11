@@ -740,8 +740,10 @@ func buildSingBoxOutbound(server *database.Server, node *database.InboundNode, n
 //
 // allowUTLS=false 用于 QUIC 系协议（hysteria2 / tuic / anytls）：它们跑在
 // UDP 上，sing-box 的 uTLS 只实现于 TLS-over-TCP，带上去会在拨号时报
-//   ERROR: open connection to xxx:443 using outbound/hysteria2[x]:
-//          unsupported usage for uTLS
+//
+//	ERROR: open connection to xxx:443 using outbound/hysteria2[x]:
+//	       unsupported usage for uTLS
+//
 // 节点看起来配置正常、sing-box 也能启动，但所有请求都失败。
 func buildSingBoxTLS(node *database.InboundNode, allowUTLS bool) map[string]interface{} {
 	tls := map[string]interface{}{
@@ -935,8 +937,13 @@ func buildSingBoxOutboundFromExternal(ext *database.ExternalNode) SingBoxOutboun
 
 // buildSingBoxTunInbound 构造订阅配置里的 TUN 入站。
 //
-// 抽成独立函数是为了能直接对 stack 的写入行为做单测 —— 这段逻辑嵌在
-// generateSingBoxSubscription 里时只能靠整份配置快照比对，很容易漏。
+// 面向 sing-box 1.15+：TUN 的 TCP/IP 栈由 sing-box 内置实现统一接管，
+// 配置里不再出现 stack 字段。
+//
+// 历史背景：1.15.0 起 sing-tun 换成自研栈，原 gvisor/mixed/system 三元组
+// 被弃用（1.17.0 移除），写任何非空值都会触发弃用警告并回落到新栈。
+// 与其保留一个「写了也没用、还会告警」的开关，不如从生成端彻底移除。
+// 旧模板里残留的 stack 键在下一次保存时自然消失（结构体已无该字段）。
 func buildSingBoxTunInbound(tpl *SingBoxInboundConfig) *OrderedMap {
 	addresses := []string{}
 	if tpl.AddressIPv4 != "" {
@@ -952,23 +959,6 @@ func buildSingBoxTunInbound(tpl *SingBoxInboundConfig) *OrderedMap {
 	inbound.Set("interface_name", tpl.InterfaceName)
 	inbound.Set("mtu", tpl.MTU)
 	inbound.Set("address", addresses)
-
-	// stack 只在用户显式选了「非默认」值时写入。
-	//
-	// sing-box 1.15.0 起用自研 TCP/IP 栈取代 gvisor/mixed/system，stack 选项
-	// 已弃用、1.17.0 移除。实测 1.14.9 与 1.15.0-alpha.18：
-	//   省略 / ""    -> 两版都通过，1.15 无警告（走内置新栈）
-	//   mixed/gvisor/system -> 两版都通过，但 1.15 打同一条 WARN 弃用警告
-	//
-	// mixed 与省略等价，所以归一化掉：sing-tun 的 NewStack 对 "" 的判断是
-	// 「with_gvisor 且未启用 GSO → NewMixed」，与直接写 mixed 一致，
-	// 1.14 上行为不变，1.15 上白赚一条警告的消失。
-	// gvisor / system 在 1.14 上行为确实不同，属用户显式选择，保留不动，
-	// 由界面提示该值在 1.15+ 已弃用。
-	stack := strings.TrimSpace(tpl.Stack)
-	if stack != "" && !strings.EqualFold(stack, "mixed") {
-		inbound.Set("stack", stack)
-	}
 
 	inbound.Set("auto_route", tpl.AutoRoute)
 	inbound.Set("auto_redirect", tpl.AutoRedirect)

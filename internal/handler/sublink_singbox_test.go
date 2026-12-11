@@ -6,112 +6,67 @@ import (
 	"testing"
 )
 
-// TUN 入站的 stack 字段：留空必须完全不写入。
+// 生成的 TUN 入站绝不能再带 stack 字段。
 //
-// 背景：sing-box 1.15.0 起用自研 TCP/IP 栈取代 gvisor/mixed/system，stack
-// 已弃用、1.17.0 移除，1.15 上写 mixed/gvisor 会打 WARN 弃用警告。
-// 实测 1.15.0-alpha.18：省略 stack 与写 "" 都不告警，但只有「省略」会让
-// 1.15 走新栈；写 "" 是多余的噪声键，没有任何好处。
+// 客户端配置现在只面向 sing-box 1.15+：TUN 的 TCP/IP 栈由内置实现统一接管，
+// 原 gvisor/mixed/system 三元组在 1.15.0 被弃用、1.17.0 移除，写任何非空值
+// 都会触发弃用警告并回落到新栈 —— 写了等于没写，还多一条告警。
 //
-// 也不能反过来「一律删掉」：显式选了 gvisor/system 的用户要保留其选择，
-// 否则老客户端行为会被悄悄改变。所以是「有值才写」。
-func TestTunInboundOmitsEmptyStack(t *testing.T) {
+// 这个用例用来防止将来有人把 stack 加回生成逻辑。
+func TestTunInboundNeverEmitsStack(t *testing.T) {
 	tpl := &SingBoxInboundConfig{
 		TunEnable:     true,
 		InterfaceName: "sing",
-		Stack:         "",
 		MTU:           9000,
 		AddressIPv4:   "172.18.0.1/30",
+		AddressIPv6:   "fdfe:dcba:9876::1/126",
 		AutoRoute:     true,
+		AutoRedirect:  true,
+		StrictRoute:   true,
 	}
 
 	raw, err := json.Marshal(buildSingBoxTunInbound(tpl))
 	if err != nil {
 		t.Fatalf("序列化失败: %v", err)
 	}
-	body := string(raw)
-
-	if strings.Contains(body, "stack") {
-		t.Errorf("stack 为空时不应写入该字段，实际: %s", body)
-	}
-	// 其它字段必须照常存在，别把整段都漏掉
-	for _, want := range []string{`"type":"tun"`, `"tag":"tun-in"`, `"mtu":9000`, `"interface_name":"sing"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("缺少字段 %s，实际: %s", want, body)
-		}
+	if strings.Contains(string(raw), "stack") {
+		t.Errorf("生成结果不应出现 stack，实际: %s", raw)
 	}
 }
 
-// 纯空白也视同空：表单里手滑敲个空格不该产出非法值。
-func TestTunInboundOmitsWhitespaceStack(t *testing.T) {
-	for _, v := range []string{" ", "  ", "\t", "\n", " \t "} {
-		tpl := &SingBoxInboundConfig{Stack: v, MTU: 9000}
-		raw, err := json.Marshal(buildSingBoxTunInbound(tpl))
-		if err != nil {
-			t.Fatalf("序列化失败: %v", err)
-		}
-		if strings.Contains(string(raw), "stack") {
-			t.Errorf("stack=%q 应视为空，实际: %s", v, raw)
-		}
-	}
-}
-
-// 显式选值必须原样写入，供老客户端使用（mixed 除外，它被归一化为省略）。
-func TestTunInboundKeepsExplicitStack(t *testing.T) {
-	for _, v := range []string{"gvisor", "system"} {
-		tpl := &SingBoxInboundConfig{Stack: v, MTU: 9000}
-		raw, err := json.Marshal(buildSingBoxTunInbound(tpl))
-		if err != nil {
-			t.Fatalf("序列化失败: %v", err)
-		}
-		want := `"stack":"` + v + `"`
-		if !strings.Contains(string(raw), want) {
-			t.Errorf("stack=%q 未写入，实际: %s", v, raw)
-		}
-	}
-}
-
-// 首尾空白要去掉再写，避免 " gvisor" 这种带空格的值被 sing-box 判为未知栈。
-func TestTunInboundTrimsStack(t *testing.T) {
-	tpl := &SingBoxInboundConfig{Stack: "  gvisor  ", MTU: 9000}
-	raw, err := json.Marshal(buildSingBoxTunInbound(tpl))
-	if err != nil {
-		t.Fatalf("序列化失败: %v", err)
-	}
-	if !strings.Contains(string(raw), `"stack":"gvisor"`) {
-		t.Errorf("应写入去空格后的 gvisor，实际: %s", raw)
-	}
-}
-
-// mixed 与省略在 1.14 上行为等价，必须归一化成省略。
+// 旧模板里残留的 stack 键必须能被正常反序列化且被忽略，不能报错。
 //
-// 依据 sing-tun 的 NewStack：case "" 分支在 with_gvisor 且未启用 GSO 时返回
-// NewMixed，与 case "mixed" 完全一致。归一化后 1.14 行为不变，
-// 1.15 则省掉一条弃用警告（1.15 对 mixed/gvisor/system 一视同仁地告警）。
-func TestTunInboundTreatsMixedAsDefault(t *testing.T) {
-	for _, v := range []string{"mixed", "Mixed", "MIXED", "  mixed  "} {
-		tpl := &SingBoxInboundConfig{Stack: v, MTU: 9000}
-		raw, err := json.Marshal(buildSingBoxTunInbound(tpl))
-		if err != nil {
-			t.Fatalf("序列化失败: %v", err)
-		}
-		if strings.Contains(string(raw), "stack") {
-			t.Errorf("stack=%q 应归一化为省略，实际: %s", v, raw)
-		}
-	}
-}
+// 现网 DB 里存着 {"inbound":{...,"stack":"system",...}} 这类历史数据，
+// 结构体删掉字段后靠 encoding/json 忽略未知键来兼容 —— 这条依赖值得钉住，
+// 万一将来换成严格解码就会炸。
+func TestSingBoxInboundConfigIgnoresLegacyStack(t *testing.T) {
+	legacy := `{"tunEnable":true,"interfaceName":"sing","stack":"system",` +
+		`"mtu":9000,"addressIpv4":"172.18.0.1/30","addressIpv6":"fdfe::1/126",` +
+		`"autoRoute":true,"autoRedirect":true,"strictRoute":true}`
 
-// gvisor / system 在 1.14 上行为与 mixed 不同，属用户显式意图，不能归一化。
-func TestTunInboundKeepsNonDefaultStacks(t *testing.T) {
-	for _, v := range []string{"gvisor", "system"} {
-		tpl := &SingBoxInboundConfig{Stack: v, MTU: 9000}
-		raw, err := json.Marshal(buildSingBoxTunInbound(tpl))
-		if err != nil {
-			t.Fatalf("序列化失败: %v", err)
-		}
-		if !strings.Contains(string(raw), `"stack":"`+v+`"`) {
-			t.Errorf("stack=%q 必须保留，实际: %s", v, raw)
-		}
+	var cfg SingBoxInboundConfig
+	if err := json.Unmarshal([]byte(legacy), &cfg); err != nil {
+		t.Fatalf("旧模板反序列化失败: %v", err)
+	}
+
+	// 除 stack 外的字段都要正常读出来
+	if cfg.InterfaceName != "sing" {
+		t.Errorf("interfaceName 丢失: %q", cfg.InterfaceName)
+	}
+	if cfg.MTU != 9000 {
+		t.Errorf("mtu 丢失: %d", cfg.MTU)
+	}
+	if !cfg.TunEnable || !cfg.AutoRoute || !cfg.AutoRedirect || !cfg.StrictRoute {
+		t.Error("布尔字段丢失")
+	}
+	if cfg.AddressIPv4 != "172.18.0.1/30" || cfg.AddressIPv6 != "fdfe::1/126" {
+		t.Errorf("地址字段丢失: %q / %q", cfg.AddressIPv4, cfg.AddressIPv6)
+	}
+
+	// 用旧数据生成的配置同样不该带 stack
+	raw, _ := json.Marshal(buildSingBoxTunInbound(&cfg))
+	if strings.Contains(string(raw), "stack") {
+		t.Errorf("旧数据生成的配置仍带 stack: %s", raw)
 	}
 }
 
@@ -128,8 +83,44 @@ func TestTunInboundAddressAssembly(t *testing.T) {
 	}
 
 	// 只有 IPv4
-	raw2, _ := json.Marshal(buildSingBoxTunInbound(&SingBoxInboundConfig{AddressIPv4: "172.18.0.1/30", MTU: 9000}))
+	raw2, _ := json.Marshal(buildSingBoxTunInbound(&SingBoxInboundConfig{
+		AddressIPv4: "172.18.0.1/30", MTU: 9000}))
 	if !strings.Contains(string(raw2), `"address":["172.18.0.1/30"]`) {
 		t.Errorf("单个地址组装不对: %s", raw2)
+	}
+
+	// 两个都没有 -> 空数组，不能是 null
+	raw3, _ := json.Marshal(buildSingBoxTunInbound(&SingBoxInboundConfig{MTU: 9000}))
+	if !strings.Contains(string(raw3), `"address":[]`) {
+		t.Errorf("无地址时应为空数组: %s", raw3)
+	}
+}
+
+// 其余字段必须完整保留，别在精简 stack 时误删。
+func TestTunInboundKeepsCoreFields(t *testing.T) {
+	tpl := &SingBoxInboundConfig{
+		TunEnable:     true,
+		InterfaceName: "sing",
+		MTU:           9000,
+		AddressIPv4:   "172.18.0.1/30",
+		AutoRoute:     true,
+		AutoRedirect:  true,
+		StrictRoute:   true,
+	}
+	raw, _ := json.Marshal(buildSingBoxTunInbound(tpl))
+	body := string(raw)
+
+	for _, want := range []string{
+		`"type":"tun"`,
+		`"tag":"tun-in"`,
+		`"interface_name":"sing"`,
+		`"mtu":9000`,
+		`"auto_route":true`,
+		`"auto_redirect":true`,
+		`"strict_route":true`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("缺少字段 %s，实际: %s", want, body)
+		}
 	}
 }
