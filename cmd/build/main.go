@@ -134,39 +134,65 @@ func downloadCores(targetOS, targetArch string, verbose bool) error {
 }
 
 // fetchLatestOfficialVersion 从 sing-box 官方仓库获取最新正式版版本号。
+//
+// 必须带 GITHUB_TOKEN（CI 里有 secrets.GITHUB_TOKEN）：匿名调用 api.github.com
+// 每个出口 IP 只有 60 次/小时，而 CI 的构建矩阵有十几个任务并发跑这个函数，
+// 一旦撞上限就返回 403 —— 整个 job 失败，进而让 Create Release 被跳过，整轮
+// 发布彻底没有产物。实测连续两轮都倒在 linux-386 / darwin-amd64 / windows-386
+// 的这一步，日志原文：核心下载失败: 获取版本信息失败: GitHub API 返回 HTTP 403。
+//
+// 另外对 403/429 做有限重试：拿了 token 也会遇到二级限流，一次就放弃没必要。
 func fetchLatestOfficialVersion(verbose bool) error {
 	client := &http.Client{Timeout: 30 * time.Second}
+	token := strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
 
-	req, err := http.NewRequest("GET", singboxLatestAPI, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("User-Agent", "sboard-build-tool")
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		req, err := http.NewRequest("GET", singboxLatestAPI, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Accept", "application/vnd.github.v3+json")
+		req.Header.Set("User-Agent", "sboard-build-tool")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+		} else if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+			resp.Body.Close()
+			lastErr = fmt.Errorf("GitHub API 返回 HTTP %d（限流；请在 CI 里给该步骤传 GITHUB_TOKEN）", resp.StatusCode)
+		} else if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return fmt.Errorf("GitHub API 返回 HTTP %d", resp.StatusCode)
+		} else {
+			var release GitHubRelease
+			decodeErr := json.NewDecoder(resp.Body).Decode(&release)
+			resp.Body.Close()
+			if decodeErr != nil {
+				return decodeErr
+			}
+			if release.TagName == "" {
+				return fmt.Errorf("GitHub API 未返回版本号")
+			}
+			singboxVersion = strings.TrimPrefix(release.TagName, "v")
+			if verbose {
+				fmt.Printf("  最新正式版标签: %s\n", release.TagName)
+			}
+			return nil
+		}
 
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GitHub API 返回 HTTP %d", resp.StatusCode)
+		if attempt < 3 {
+			wait := time.Duration(attempt*3) * time.Second
+			if verbose {
+				fmt.Printf("  取版本号失败(%v)，%v 后重试\n", lastErr, wait)
+			}
+			time.Sleep(wait)
+		}
 	}
-
-	var release GitHubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-		return err
-	}
-	if release.TagName == "" {
-		return fmt.Errorf("GitHub API 未返回版本号")
-	}
-
-	singboxVersion = strings.TrimPrefix(release.TagName, "v")
-	if verbose {
-		fmt.Printf("  最新正式版标签: %s\n", release.TagName)
-	}
-	return nil
+	return lastErr
 }
 
 // singboxAssetName 根据目标平台返回官方 release 的资产文件名。

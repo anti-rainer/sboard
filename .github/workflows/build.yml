@@ -206,6 +206,11 @@ jobs:
           echo "/usr/local/go/bin" >> $GITHUB_PATH
 
       - name: Download cores (sing-box)
+        env:
+          # 必须传 token：构建工具要调 api.github.com 取最新正式版号，匿名每 IP
+          # 只有 60 次/小时，而本 job 的矩阵有十几个任务并发，撞限就 403 让
+          # 整个 job 失败，Create Release 随即 skipped、整轮发布没有产物。
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # 确定架构名称 (arm + goarm -> armv6/armv7)
           ARCH="${{ matrix.goarch }}"
