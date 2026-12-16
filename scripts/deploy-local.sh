@@ -71,7 +71,12 @@ if [ "$DO_BUILD" = "1" ]; then
   #（CI 那边用的是 workflow_dispatch 的 inputs.version）。
   BUILD_VERSION="${SBOARD_BUILD_VERSION:-$VERSION}"
   FULL_SHA="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
-  BUILD_ID="$(printf '%s|%s' "$FULL_SHA" "$BUILD_VERSION" | sha256sum | cut -c1-32 | base64 | tr -d '\n')"
+  # 注意顺序：必须先用变量接住 cut 的结果再 base64。直接 `cut | base64`
+  # 会把 cut 输出的换行一起编码进去，得到 33 字节的 digest、末尾变成 K
+  # 而不是 =，与 CI 那份（32 字节）不是同一个字符串 —— 面板与 agent
+  # 互相判定就会全部错配。
+  BUILD_DIGEST="$(printf '%s|%s' "$FULL_SHA" "$BUILD_VERSION" | sha256sum | cut -c1-32)"
+  BUILD_ID="$(printf '%s' "$BUILD_DIGEST" | base64 | tr -d '\n')"
   mkdir -p "$(dirname "$BUILD_OUT")"
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath \
