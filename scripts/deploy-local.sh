@@ -60,14 +60,24 @@ if [ "$DO_BUILD" = "1" ]; then
 
   step "构建二进制"
   cd "$REPO_ROOT"
-  VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+  VERSION="${SBOARD_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
   COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  # 构建批次标识，必须与 .github/workflows/build.yml 同算法：
+  #   base64( sha256("<完整 commit sha>|<version>")[:32] )
+  # 面板与 agent 靠它互相识别「是否同一批发布」。本机部署若不注入，面板
+  # /api/version 的 build_id 会是空 —— 前端判据是「任一侧为空就不判断」，
+  # 于是版本落后提示静默失效；而若两边算法不一致，会反过来把所有 agent
+  # 误报成「版本落后」。BUILD_VERSION 用来对齐 CI 的 --version 输入
+  #（CI 那边用的是 workflow_dispatch 的 inputs.version）。
+  BUILD_VERSION="${SBOARD_BUILD_VERSION:-$VERSION}"
+  FULL_SHA="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+  BUILD_ID="$(printf '%s|%s' "$FULL_SHA" "$BUILD_VERSION" | sha256sum | cut -c1-32 | base64 | tr -d '\n')"
   mkdir -p "$(dirname "$BUILD_OUT")"
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath \
-      -ldflags "-s -w -X main.Version=${VERSION} -X main.CommitHash=${COMMIT}" \
+      -ldflags "-s -w -X main.Version=${VERSION} -X main.CommitHash=${COMMIT} -X main.BuildID=${BUILD_ID}" \
       -o "$BUILD_OUT" ./cmd/sboard
-  ok "$(basename "$BUILD_OUT") $(du -h "$BUILD_OUT" | cut -f1)  版本 ${VERSION} (${COMMIT})"
+  ok "$(basename "$BUILD_OUT") $(du -h "$BUILD_OUT" | cut -f1)  版本 ${VERSION} (${COMMIT})  BUILD_ID ${BUILD_ID}"
 else
   [ -f "$BUILD_OUT" ] || die "--no-build 但找不到 $BUILD_OUT"
   ok "复用已有二进制"
