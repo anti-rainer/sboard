@@ -446,8 +446,14 @@ export const toggleServerOutbound = (serverId: number, slot: number) => {
 
 // 部署相关
 // 只有一种部署方式：目录部署（核心二进制 + 配置 + 证书一起下发）
+// 后端 handleDeployServer 用 SendCommand 等 Agent 回包，最长 120 秒
+// （要下核心、写配置、重启服务）。全局 axios 超时 30 秒不够：
+// 慢节点会在 30 秒时被前端主动掐断并弹「部署失败」，而后端仍在跑、
+// 最终其实成功了 —— 用户看到失败、节点实际已更新，是最难解释的一种假象。
+// 这里给足 150 秒，与后端 120 秒留出网络余量。
 export const deployServer = (serverId: number) => {
-	return api.post<ApiResponse<{ output?: string; data?: unknown }>>(`/servers/${serverId}/deploy`)
+	return api.post<ApiResponse<{ output?: string; data?: unknown }>>(
+		`/servers/${serverId}/deploy`, undefined, { timeout: 150000 })
 }
 
 // 全部部署（向所有存活 Agent 发送部署核心指令）

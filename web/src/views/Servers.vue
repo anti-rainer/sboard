@@ -94,27 +94,41 @@
           
           <!-- 实时监控数据 -->
           <div v-if="server.agent_online" class="monitor-panel mb-2">
-            <!-- CPU 和内存 -->
+            <!-- CPU / 内存 / 磁盘：三栏等宽，数值 + 3px 用量条 -->
             <div class="row g-1 mb-1">
-              <div class="col-6">
+              <div class="col-4">
                 <div class="monitor-item">
                   <div class="d-flex justify-content-between align-items-center">
                     <span class="monitor-label">CPU</span>
-                    <span class="monitor-value text-primary">{{ (server.cpu_usage || 0).toFixed(1) }}%</span>
+                    <span class="monitor-value">{{ (server.cpu_usage || 0).toFixed(1) }}%</span>
                   </div>
                   <div class="progress" style="height: 3px;">
-                    <div class="progress-bar bg-primary" :style="{ width: (server.cpu_usage || 0) + '%' }"></div>
+                    <div class="progress-bar" :class="usageClass(server.cpu_usage)"
+                         :style="{ width: (server.cpu_usage || 0) + '%' }"></div>
                   </div>
                 </div>
               </div>
-              <div class="col-6">
+              <div class="col-4">
                 <div class="monitor-item">
                   <div class="d-flex justify-content-between align-items-center">
                     <span class="monitor-label">内存</span>
-                    <span class="monitor-value text-success">{{ (server.mem_usage || 0).toFixed(1) }}%</span>
+                    <span class="monitor-value">{{ (server.mem_usage || 0).toFixed(1) }}%</span>
                   </div>
                   <div class="progress" style="height: 3px;">
-                    <div class="progress-bar bg-success" :style="{ width: (server.mem_usage || 0) + '%' }"></div>
+                    <div class="progress-bar" :class="usageClass(server.mem_usage)"
+                         :style="{ width: (server.mem_usage || 0) + '%' }"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-4">
+                <div class="monitor-item">
+                  <div class="d-flex justify-content-between align-items-center">
+                    <span class="monitor-label">磁盘</span>
+                    <span class="monitor-value">{{ (server.disk_usage || 0).toFixed(1) }}%</span>
+                  </div>
+                  <div class="progress" style="height: 3px;">
+                    <div class="progress-bar" :class="usageClass(server.disk_usage)"
+                         :style="{ width: (server.disk_usage || 0) + '%' }"></div>
                   </div>
                 </div>
               </div>
@@ -1383,6 +1397,21 @@ function getDefaultFormData() {
 // 定时刷新状态
 let statusRefreshTimer: number | null = null
 
+/** 状态请求是否在路上。2 秒一次轮询而 axios 超时 30 秒，
+ *  后端或网络一慢就会同时堆出十几个未完成的请求（没有任何一处限制并发），
+ *  每来一个响应又各跑一遍 setStatus 的渲染。用单飞标志挡住重入。 */
+let statusInFlight = false
+
+/** 面板更新状态轮询的定时器；存下来才能在离开页面时清掉。 */
+let panelUpdateTimer: number | null = null
+
+/** 切后台时暂停状态轮询的判断依据。
+ *  Chrome 会把隐藏标签页的 setInterval 压到 1 分钟一次，但请求照样发，
+ *  而这份数据没有任何人看 —— 直接跳过整个 tick。 */
+function statusPollPaused(): boolean {
+  return document.hidden
+}
+
 /** 面板自身的构建批次标识，作为判断 agent 是否同版本的基准。
  *
  * 必须在 onMounted 之前声明：<script setup> 编译后是普通函数体，
@@ -1420,17 +1449,31 @@ onUnmounted(() => {
 function startStatusRefresh() {
   if (statusRefreshTimer) return
   statusRefreshTimer = window.setInterval(refreshStatus, 2000)
+  // 回到前台立刻补一次，不用等下一个 tick（隐藏期间数据已经旧了）
+  document.addEventListener('visibilitychange', onVisibilityChange)
 }
 
 function stopStatusRefresh() {
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   if (statusRefreshTimer) {
     clearInterval(statusRefreshTimer)
     statusRefreshTimer = null
   }
+  if (panelUpdateTimer) {
+    clearInterval(panelUpdateTimer)
+    panelUpdateTimer = null
+  }
+}
+
+function onVisibilityChange() {
+  if (!document.hidden) refreshStatus()
 }
 
 // 刷新服务器状态（不影响其他交互）
 async function refreshStatus() {
+  // 单飞：上一个状态请求还没回来就跳过本轮，避免慢响应把请求堆起来
+  if (statusInFlight || statusPollPaused()) return
+  statusInFlight = true
   try {
     const res = await getServersStatus()
     const statuses = res.data.data.statuses || []
@@ -1451,6 +1494,8 @@ async function refreshStatus() {
     })
   } catch {
     // 静默失败，不影响用户操作
+  } finally {
+    statusInFlight = false
   }
 }
 
@@ -1472,6 +1517,17 @@ function maskIP(ip: string | undefined): string {
     }
   }
   return ip
+}
+
+// 用量条的阈值配色（照哪吒监控 ServerUsageBar 的做法）：
+// >90 红、>70 橙、其余绿。原先 CPU 固定 bg-primary、内存固定 bg-success，
+// 拉满和空闲看着一模一样，看不出哪台在告警。
+// 阈值与颜色写在同一个函数里，CPU / 内存 / 磁盘三处共用，避免各写一套。
+function usageClass(pct: number | undefined): string {
+  const v = Number(pct) || 0
+  if (v > 90) return 'bg-danger'
+  if (v > 70) return 'bg-warning'
+  return 'bg-success'
 }
 
 // 格式化网速显示
@@ -1586,6 +1642,8 @@ async function openEditModal(server: Server) {
 }
 
 async function saveServer() {
+  // 早退：按钮的 :disabled 要等下一次渲染才生效，回车连按能绕过
+  if (saving.value) return
   if (!formData.value.name) {
     showToast('warning', '警告', '请填写备注名称')
     return
@@ -1632,6 +1690,7 @@ function confirmDelete(server: Server) {
 }
 
 async function doDelete() {
+  if (deleting.value) return
   if (!deleteTarget.value) return
   
   deleting.value = true
@@ -1648,6 +1707,7 @@ async function doDelete() {
 }
 
 async function deployFolder(server: ServerWithState) {
+  if (server.deployingFolder) return
   server.deployingFolder = true
   try {
     const res = await deployServer(server.id)
@@ -1668,6 +1728,7 @@ const upgradingAgent = ref(0)
 
 /** 单台服务器的 Agent 升级 */
 async function upgradeAgent(server: ServerWithState) {
+  if (upgradingAgent.value) return
   upgradingAgent.value = server.id
   try {
     const res = await updateServerAgent(server.id)
@@ -1685,6 +1746,7 @@ const updatingPanel = ref(false)
 
 /** 触发面板自我更新 */
 async function panelUpdate() {
+  if (updatingPanel.value) return
   if (!confirm('将下载最新版本并重启面板服务，期间几秒内无法访问。确定继续？')) return
 
   updatingPanel.value = true
@@ -1700,24 +1762,38 @@ async function panelUpdate() {
 
 /** 轮询更新状态：更新会重启服务，探测到服务恢复即算完成 */
 function pollPanelUpdate() {
+  // 上一次轮询还在（重复点了按钮）就先停掉，避免两个 timer 并存
+  if (panelUpdateTimer) {
+    window.clearInterval(panelUpdateTimer)
+    panelUpdateTimer = null
+  }
   let attempts = 0
-  const timer = window.setInterval(async () => {
+  let inFlight = false
+  panelUpdateTimer = window.setInterval(async () => {
+    // 服务重启期间请求要么失败、要么挂到超时；不挡住重入会越堆越多
+    if (inFlight) return
+    inFlight = true
     attempts++
     try {
       const res = await getPanelUpdateStatus()
       const st = res.data.data
       if (st?.finished) {
-        window.clearInterval(timer)
+        window.clearInterval(panelUpdateTimer!)
+        panelUpdateTimer = null
         updatingPanel.value = false
         showToast(st.success ? 'success' : 'error',
           st.success ? '更新完成' : '更新失败', st.message || '')
+        return
       }
     } catch {
       // 服务重启中，请求会失败——这本身说明更新在进行，继续等
+    } finally {
+      inFlight = false
     }
     // 最多等 5 分钟
     if (attempts > 60) {
-      window.clearInterval(timer)
+      window.clearInterval(panelUpdateTimer!)
+      panelUpdateTimer = null
       updatingPanel.value = false
       showToast('warning', '提示', '更新状态未知，请手动刷新页面确认')
     }
@@ -1725,6 +1801,7 @@ function pollPanelUpdate() {
 }
 
 async function updateAllAgents() {
+  if (updatingAgents.value) return
   updatingAgents.value = true
   
   try {
@@ -1740,6 +1817,7 @@ async function updateAllAgents() {
 }
 
 async function deployAll() {
+  if (deploying.value) return
   deploying.value = true
   
   try {
