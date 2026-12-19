@@ -406,7 +406,27 @@ func generateServerSingBoxConfig(nodes []database.InboundNode, allUsers []databa
 	outbounds := []interface{}{
 		map[string]interface{}{"type": "direct", "tag": "direct"},
 	}
-	routeRules := []interface{}{}
+	// 第一条永久是 UDP 域名的去映射开关（非终结型 route-options）：
+	// sing-box 1.14 默认 udp_disable_domain_unmapping=false，当代理请求的目标
+	// 地址是域名时，回包源地址会被反向映射回那个域名。对要求回包源地址是 IP
+	// 的客户端（典型是 ePDG 的 IKE 握手）会造成匹配不上、表现为超时。
+	//
+	// 实测（1.14.9 与 1.15.0-alpha.18 行为一致，SOCKS5 UDP 代理打域名目标）：
+	//   不带该规则 -> 回包源地址是域名（ATYP=3）
+	//   带该规则   -> 回包源地址是解析后的 IP（ATYP=1）
+	// 顶层没有 route.udp_disable_domain_unmapping 这个字段（两版都报 unknown
+	// field），只能写成 route-options 规则。
+	//
+	// action 是 route-options（non-final），不写 outbound；它只设置路由选项，
+	// 后面的 inbound/auth_user -> outbound 规则和 final 仍会继续匹配，
+	// 所以直连出站与落地出站两种路径都被覆盖。
+	routeRules := []interface{}{
+		map[string]interface{}{
+			"action":                       "route-options",
+			"network":                      []string{"udp"},
+			"udp_disable_domain_unmapping": true,
+		},
+	}
 
 	// 构建落地出站配置（key 为槽位）
 	outboundSlotMap := make(map[int]*database.ServerOutbound)
