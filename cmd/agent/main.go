@@ -41,12 +41,12 @@ import (
 var embeddedConfigs embed.FS
 
 var (
-	Version        = "dev" // 构建时通过 -ldflags "-X main.Version=..." 注入
+	Version = "dev" // 构建时通过 -ldflags "-X main.Version=..." 注入
 	// BuildID 构建批次标识（base64），由 CI 在构建时注入。
 	// 同一批次的面板与 agent 带同一个值，用于相互识别。
 	// 用批次标识而不是二进制 hash：不同架构（amd64/arm64/armv7）
 	// 的编译产物 hash 天然不同，无法跨架构比对。
-	BuildID = "dev"
+	BuildID        = "dev"
 	serviceManager = NewServiceManager()
 
 	// directClient 绕过系统代理（HTTP_PROXY）用于获取本机公网 IP
@@ -55,6 +55,84 @@ var (
 		Timeout:   3 * time.Second,
 	}
 )
+
+// 公网 IP 查询的重试与续报参数。
+const (
+	// publicIPAttempts 单次查询最多尝试次数（每次 3 秒超时，失败后退避 1s、2s）。
+	publicIPAttempts = 3
+	// publicIPRefreshInterval 运行期间复查公网 IP 的间隔。
+	// 家宽 PPPoE 重拨会换地址，只在 WS 建连时查一次会让面板 host 长期陈旧，
+	// 而订阅里的节点地址直接取 server.Host，客户端会连到失效 IP。
+	publicIPRefreshInterval = 10 * time.Minute
+)
+
+// 最近一次成功获取的公网 IP。与已上报值比对，只有变化时才在心跳里带一次。
+var (
+	publicIPMu      sync.RWMutex
+	publicIPv4Cache string
+	publicIPv6Cache string
+	// 已经上报给面板的值：相同就不再重复带，避免每 2 秒心跳都塞一遍 IP。
+	publicIPv4Sent string
+	publicIPv6Sent string
+)
+
+// storePublicIP 只覆盖成功获取的那一栏，空值不覆盖，避免偶发失败冲掉好值。
+func storePublicIP(v4, v6 string) {
+	publicIPMu.Lock()
+	defer publicIPMu.Unlock()
+	if v4 != "" {
+		publicIPv4Cache = v4
+	}
+	if v6 != "" {
+		publicIPv6Cache = v6
+	}
+}
+
+// cachedPublicIP 返回最近一次成功获取的公网 IPv4/IPv6（注册时兜底用）。
+func cachedPublicIP() (v4, v6 string) {
+	publicIPMu.RLock()
+	defer publicIPMu.RUnlock()
+	return publicIPv4Cache, publicIPv6Cache
+}
+
+// publicIPPending 返回还没上报过的新值；没变化就返回空。
+func publicIPPending() (v4, v6 string) {
+	publicIPMu.RLock()
+	defer publicIPMu.RUnlock()
+	if publicIPv4Cache != "" && publicIPv4Cache != publicIPv4Sent {
+		v4 = publicIPv4Cache
+	}
+	if publicIPv6Cache != "" && publicIPv6Cache != publicIPv6Sent {
+		v6 = publicIPv6Cache
+	}
+	return
+}
+
+// markPublicIPReported 记录已随消息带出去的值。
+func markPublicIPReported(v4, v6 string) {
+	publicIPMu.Lock()
+	defer publicIPMu.Unlock()
+	if v4 != "" {
+		publicIPv4Sent = v4
+	}
+	if v6 != "" {
+		publicIPv6Sent = v6
+	}
+}
+
+// publicIPRefreshLoop 周期性复查公网 IP，结果只更新缓存（由心跳带出去）。
+func (a *Agent) publicIPRefreshLoop() {
+	ticker := time.NewTicker(publicIPRefreshInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-a.stopChan:
+			return
+		case <-ticker.C:
+			getLocalIP()
+		}
+	}
+}
 
 // Agent 配置
 type Config struct {
@@ -262,6 +340,10 @@ const (
 )
 
 func (a *Agent) run() {
+	// 公网 IP 定期复查：家宽 PPPoE 会换地址，只有建连时查一次会让面板
+	// 和订阅里的节点地址长期停在旧 IP 上。
+	go a.publicIPRefreshLoop()
+
 	delay := reconnectBaseDelay
 	for {
 		select {
@@ -407,16 +489,26 @@ func (a *Agent) sendMessage(msg *Message) error {
 func (a *Agent) register() error {
 	hostname, _ := os.Hostname()
 	localIPv4, localIPv6 := getLocalIP()
+	// 本轮查询失败就退回上一次成功缓存的值，别把已知公网 IP 报成空。
+	if localIPv4 == "" || localIPv6 == "" {
+		cachedV4, cachedV6 := cachedPublicIP()
+		if localIPv4 == "" {
+			localIPv4 = cachedV4
+		}
+		if localIPv6 == "" {
+			localIPv6 = cachedV6
+		}
+	}
 
 	data := map[string]interface{}{
-		"token":        a.config.Token,
-		"agent_id":     a.config.AgentID,
-		"version":      Version,
-		"hostname":     hostname,
-		"local_ip_v4":  localIPv4,
-		"local_ip_v6":  localIPv6,
-		"os":           runtime.GOOS,
-		"arch":         runtime.GOARCH,
+		"token":       a.config.Token,
+		"agent_id":    a.config.AgentID,
+		"version":     Version,
+		"hostname":    hostname,
+		"local_ip_v4": localIPv4,
+		"local_ip_v6": localIPv6,
+		"os":          runtime.GOOS,
+		"arch":        runtime.GOARCH,
 	}
 
 	rawData, _ := json.Marshal(data)
@@ -426,7 +518,12 @@ func (a *Agent) register() error {
 		Data:      rawData,
 	}
 
-	return a.sendMessage(msg)
+	if err := a.sendMessage(msg); err != nil {
+		return err
+	}
+	// 注册已经带过 IP，心跳不必再重复报一次。
+	markPublicIPReported(localIPv4, localIPv6)
+	return nil
 }
 
 func (a *Agent) heartbeatLoop() {
@@ -502,6 +599,16 @@ func (a *Agent) sendHeartbeat() error {
 		data[k] = v
 	}
 
+	// 公网 IP 只在变化时带一次（面板 flushServerMetrics 会写回 host/host_ipv6）：
+	// 平时心跳不带 IP，与原来的行为一致，不每 2 秒重复上报同一个值。
+	changedV4, changedV6 := publicIPPending()
+	if changedV4 != "" {
+		data["local_ip"] = changedV4
+	}
+	if changedV6 != "" {
+		data["local_ip_v6"] = changedV6
+	}
+
 	rawData, _ := json.Marshal(data)
 	msg := &Message{
 		Type:      MsgTypeHeartbeat,
@@ -509,7 +616,11 @@ func (a *Agent) sendHeartbeat() error {
 		Data:      rawData,
 	}
 
-	return a.sendMessage(msg)
+	if err := a.sendMessage(msg); err != nil {
+		return err
+	}
+	markPublicIPReported(changedV4, changedV6)
+	return nil
 }
 
 func (a *Agent) messageLoop() {
@@ -590,22 +701,22 @@ func (a *Agent) handleMessage(msg *Message) {
 
 // allowedCommands 远程命令白名单 — 仅允许已知安全命令
 var allowedCommands = map[string]bool{
-	"uname":     true,
-	"hostname":  true,
-	"uptime":    true,
-	"ip":        true,
-	"ss":        true,
-	"netstat":   true,
-	"ps":        true,
-	"top":       true,
-	"df":        true,
-	"free":      true,
-	"du":        true,
-	"sing-box":  true,
+	"uname":      true,
+	"hostname":   true,
+	"uptime":     true,
+	"ip":         true,
+	"ss":         true,
+	"netstat":    true,
+	"ps":         true,
+	"top":        true,
+	"df":         true,
+	"free":       true,
+	"du":         true,
+	"sing-box":   true,
 	"journalctl": true,
-	"tail":      true,
-	"cat":       true,
-	"ls":        true,
+	"tail":       true,
+	"cat":        true,
+	"ls":         true,
 }
 
 // fileReadingCommands 可以读取文件的命令，需额外校验 args 路径在安全范围内
@@ -750,7 +861,6 @@ func (a *Agent) handleDeployFile(msg *Message) (*Message, error) {
 		return nil, fmt.Errorf("解码内容失败: %v", err)
 	}
 
-
 	// 确保目录存在
 	dir := filepath.Dir(safePath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -828,10 +938,10 @@ func safeResolvePath(target string, allowedDirs []string) (string, error) {
 
 func (a *Agent) handleDeployDir(msg *Message) (*Message, error) {
 	var data struct {
-		Path   string            `json:"path"`
-		Files  map[string]string `json:"files"`
-		Modes  map[string]int    `json:"modes"`
-		Clean  bool              `json:"clean"`
+		Path  string            `json:"path"`
+		Files map[string]string `json:"files"`
+		Modes map[string]int    `json:"modes"`
+		Clean bool              `json:"clean"`
 	}
 	if err := json.Unmarshal(msg.Data, &data); err != nil {
 		return nil, err
@@ -848,7 +958,6 @@ func (a *Agent) handleDeployDir(msg *Message) (*Message, error) {
 	if err != nil {
 		return nil, fmt.Errorf("路径不安全: %v", err)
 	}
-
 
 	// 清空目录
 	if data.Clean {
@@ -955,6 +1064,7 @@ func getLocalIP() (ipv4, ipv6 string) {
 	}()
 
 	wg.Wait()
+	storePublicIP(ipv4, ipv6)
 	return
 }
 
@@ -986,122 +1096,136 @@ func isPrivateIP(ipStr string) bool {
 // getPublicIPFromAPI 通过外部 API 获取公网 IPv4
 func getPublicIPFromAPI() string {
 	apis := []string{
-		"https://ip125.com/api/myip",  // 国内，JSON，~0.2s
+		"https://ip125.com/api/myip", // 国内，JSON，~0.2s
 	}
 
 	ipv4Regex := regexp.MustCompile(`(?m)(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)`)
 
-	for _, apiURL := range apis {
-		log.Printf("[IP] 尝试 API: %s", apiURL)
+	for attempt := 1; attempt <= publicIPAttempts; attempt++ {
+		for _, apiURL := range apis {
+			log.Printf("[IP] 尝试 API: %s（第 %d/%d 次）", apiURL, attempt, publicIPAttempts)
 
-		resp, err := directClient.Get(apiURL)
-		if err != nil {
-			log.Printf("[IP] API %s 失败: %v", apiURL, err)
-			continue
+			resp, err := directClient.Get(apiURL)
+			if err != nil {
+				log.Printf("[IP] API %s 失败: %v", apiURL, err)
+				continue
+			}
+
+			body, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				log.Printf("[IP] 读取响应失败: %v", err)
+				continue
+			}
+
+			// 使用正则从响应中提取第一个合法的 IPv4
+			match := ipv4Regex.FindString(string(body))
+			if match == "" {
+				log.Printf("[IP] 响应中未找到 IPv4 地址: %s", string(body))
+				continue
+			}
+			ip := match
+
+			// 验证 IP 格式
+			parsedIP := net.ParseIP(ip)
+			if parsedIP == nil {
+				log.Printf("[IP] 无效 IP 格式: %s", ip)
+				continue
+			}
+
+			// 只接受 IPv4
+			if parsedIP.To4() == nil {
+				log.Printf("[IP] 返回的是 IPv6: %s，跳过（只需要 IPv4）", ip)
+				continue
+			}
+
+			// 检查是否为内网 IP
+			if isPrivateIP(ip) {
+				log.Printf("[IP] 返回的是内网 IPv4: %s，跳过", ip)
+				continue
+			}
+
+			// 找到有效的 IPv4 公网 IP
+			log.Printf("[IP] API %s 返回 IPv4 公网 IP: %s", apiURL, ip)
+			return ip
 		}
-
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			log.Printf("[IP] 读取响应失败: %v", err)
-			continue
+		if attempt < publicIPAttempts {
+			wait := time.Duration(attempt) * time.Second
+			log.Printf("[IP] 第 %d/%d 次获取 IPv4 公网 IP 失败，%v 后重试", attempt, publicIPAttempts, wait)
+			time.Sleep(wait)
 		}
-
-		// 使用正则从响应中提取第一个合法的 IPv4
-		match := ipv4Regex.FindString(string(body))
-		if match == "" {
-			log.Printf("[IP] 响应中未找到 IPv4 地址: %s", string(body))
-			continue
-		}
-		ip := match
-
-		// 验证 IP 格式
-		parsedIP := net.ParseIP(ip)
-		if parsedIP == nil {
-			log.Printf("[IP] 无效 IP 格式: %s", ip)
-			continue
-		}
-
-		// 只接受 IPv4
-		if parsedIP.To4() == nil {
-			log.Printf("[IP] 返回的是 IPv6: %s，跳过（只需要 IPv4）", ip)
-			continue
-		}
-
-		// 检查是否为内网 IP
-		if isPrivateIP(ip) {
-			log.Printf("[IP] 返回的是内网 IPv4: %s，跳过", ip)
-			continue
-		}
-
-		// 找到有效的 IPv4 公网 IP
-		log.Printf("[IP] API %s 返回 IPv4 公网 IP: %s", apiURL, ip)
-		return ip
 	}
 
 	// 所有 API 都失败了
-	log.Printf("[IP] 所有 API 都失败，无法获取 IPv4 公网 IP")
+	log.Printf("[IP] 已尝试 %d 次，仍无法获取 IPv4 公网 IP", publicIPAttempts)
 	return ""
 }
 
 // getPublicIPv6FromAPI 通过外部 API 获取公网 IPv6
 func getPublicIPv6FromAPI() string {
 	apis := []string{
-		"https://api6.ipify.org",  // 纯 IPv6，~0.5s
+		"https://api6.ipify.org", // 纯 IPv6，~0.5s
 	}
 
 	ipv6Regex := regexp.MustCompile(`(?i)(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:|(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,5}(?::[0-9a-f]{1,4}){1,2}|(?:[0-9a-f]{1,4}:){1,4}(?::[0-9a-f]{1,4}){1,3}|(?:[0-9a-f]{1,4}:){1,3}(?::[0-9a-f]{1,4}){1,4}|(?:[0-9a-f]{1,4}:){1,2}(?::[0-9a-f]{1,4}){1,5}|[0-9a-f]{1,4}:(?:(?::[0-9a-f]{1,4}){1,6})|:(?:(?::[0-9a-f]{1,4}){1,7}|:)`)
 
-	for _, apiURL := range apis {
-		log.Printf("[IP] 尝试 IPv6 API: %s", apiURL)
+	for attempt := 1; attempt <= publicIPAttempts; attempt++ {
+		for _, apiURL := range apis {
+			log.Printf("[IP] 尝试 IPv6 API: %s（第 %d/%d 次）", apiURL, attempt, publicIPAttempts)
 
-		resp, err := directClient.Get(apiURL)
-		if err != nil {
-			log.Printf("[IP] IPv6 API %s 失败: %v", apiURL, err)
-			continue
+			resp, err := directClient.Get(apiURL)
+			if err != nil {
+				log.Printf("[IP] IPv6 API %s 失败: %v", apiURL, err)
+				continue
+			}
+
+			body, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				log.Printf("[IP] 读取响应失败: %v", err)
+				continue
+			}
+
+			// 使用正则提取 IPv6
+			match := ipv6Regex.FindString(string(body))
+			if match == "" {
+				log.Printf("[IP] 响应中未找到 IPv6 地址: %s", string(body))
+				continue
+			}
+			ip := match
+
+			// 验证 IP 格式
+			parsedIP := net.ParseIP(ip)
+			if parsedIP == nil {
+				log.Printf("[IP] 无效 IP 格式: %s", ip)
+				continue
+			}
+
+			// 只接受 IPv6（To4() 为 nil 说明不是 IPv4）
+			if parsedIP.To4() != nil {
+				log.Printf("[IP] 返回的是 IPv4: %s，跳过（只需要 IPv6）", ip)
+				continue
+			}
+
+			// 检查是否为内网 IPv6（ULA 或 Link-local）
+			if isPrivateIPv6(ip) {
+				log.Printf("[IP] 返回的是内网 IPv6: %s，跳过", ip)
+				continue
+			}
+
+			// 找到有效的 IPv6 公网 IP
+			log.Printf("[IP] IPv6 API %s 返回公网 IPv6: %s", apiURL, ip)
+			return ip
 		}
-
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			log.Printf("[IP] 读取响应失败: %v", err)
-			continue
+		if attempt < publicIPAttempts {
+			wait := time.Duration(attempt) * time.Second
+			log.Printf("[IP] 第 %d/%d 次获取 IPv6 公网 IP 失败，%v 后重试", attempt, publicIPAttempts, wait)
+			time.Sleep(wait)
 		}
-
-		// 使用正则提取 IPv6
-		match := ipv6Regex.FindString(string(body))
-		if match == "" {
-			log.Printf("[IP] 响应中未找到 IPv6 地址: %s", string(body))
-			continue
-		}
-		ip := match
-
-		// 验证 IP 格式
-		parsedIP := net.ParseIP(ip)
-		if parsedIP == nil {
-			log.Printf("[IP] 无效 IP 格式: %s", ip)
-			continue
-		}
-
-		// 只接受 IPv6（To4() 为 nil 说明不是 IPv4）
-		if parsedIP.To4() != nil {
-			log.Printf("[IP] 返回的是 IPv4: %s，跳过（只需要 IPv6）", ip)
-			continue
-		}
-
-		// 检查是否为内网 IPv6（ULA 或 Link-local）
-		if isPrivateIPv6(ip) {
-			log.Printf("[IP] 返回的是内网 IPv6: %s，跳过", ip)
-			continue
-		}
-
-		// 找到有效的 IPv6 公网 IP
-		log.Printf("[IP] IPv6 API %s 返回公网 IPv6: %s", apiURL, ip)
-		return ip
 	}
 
 	// 所有 API 都失败了
-	log.Printf("[IP] 所有 IPv6 API 都失败，无法获取公网 IPv6")
+	log.Printf("[IP] 已尝试 %d 次，仍无法获取 IPv6 公网 IP", publicIPAttempts)
 	return ""
 }
 
@@ -1118,9 +1242,9 @@ func isPrivateIPv6(ipStr string) bool {
 	}
 
 	privateBlocks := []string{
-		"fc00::/7",   // Unique Local Address (ULA)
-		"fe80::/10",  // Link-local
-		"::1/128",    // Loopback
+		"fc00::/7",  // Unique Local Address (ULA)
+		"fe80::/10", // Link-local
+		"::1/128",   // Loopback
 	}
 
 	for _, block := range privateBlocks {
@@ -1365,7 +1489,7 @@ func (a *Agent) handleDeployCore(msg *Message) (*Message, error) {
 // 正常情况下 repo / releaseType / proxy 全部来自面板的 self_update 指令，
 // 这样仓库转移或加速域名失效时不需要重新编译 agent。
 const (
-	fallbackUpdateRepo = "anti-rainer/sboard"
+	fallbackUpdateRepo  = "anti-rainer/sboard"
 	fallbackUpdateProxy = "https://v6.gh-proxy.org/"
 )
 
