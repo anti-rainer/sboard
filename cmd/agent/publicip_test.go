@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func resetPublicIPState() {
 	publicIPMu.Lock()
@@ -94,6 +97,19 @@ func TestBoundAddrNeedsExistingIface(t *testing.T) {
 	setBinding(family4, ipBinding{})
 	if got := boundAddr(family4); got != "" {
 		t.Fatalf("未绑定时应返回空，实际 %q", got)
+	}
+}
+
+// 两个地址族都绑定到网卡后，API 复查必须直接返回、不打外网。
+func TestRefreshUnboundSkipsWhenBound(t *testing.T) {
+	resetPublicIPState()
+	setBinding(family4, ipBinding{iface: "nosuchiface0", addr: "1.1.1.1"})
+	setBinding(family6, ipBinding{iface: "nosuchiface0", addr: "2408::1"})
+
+	start := time.Now()
+	refreshUnboundViaAPI()
+	if d := time.Since(start); d > 200*time.Millisecond {
+		t.Fatalf("两个族都绑定时不该发 API 请求，耗时 %v", d)
 	}
 }
 
