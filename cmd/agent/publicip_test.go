@@ -6,6 +6,7 @@ func resetPublicIPState() {
 	publicIPMu.Lock()
 	publicIPv4Cache, publicIPv6Cache = "", ""
 	publicIPv4Sent, publicIPv6Sent = "", ""
+	publicIPv4Binding, publicIPv6Binding = ipBinding{}, ipBinding{}
 	publicIPMu.Unlock()
 }
 
@@ -65,5 +66,40 @@ func TestPublicIPPendingOnlyOnChange(t *testing.T) {
 	storePublicIP("125.46.178.9", "2408::1")
 	if v4, _ := publicIPPending(); v4 != "125.46.178.9" {
 		t.Fatalf("未 mark 时应继续待上报，实际 v4=%q", v4)
+	}
+}
+
+// 网卡地址枚举必须挡掉 loopback / link-local / 内网，否则会把 127.0.0.1
+// 或 docker 网桥当成公网出口。
+func TestIfaceAddrFilters(t *testing.T) {
+	for _, family := range []int{family4, family6} {
+		if got := ifaceFamilyAddrs("lo", family); len(got) != 0 {
+			t.Fatalf("loopback 不该给出候选地址: %v", got)
+		}
+		if got := ifaceFamilyAddrs("nosuchiface0", family); len(got) != 0 {
+			t.Fatalf("不存在的网卡不该给出候选地址: %v", got)
+		}
+	}
+}
+
+// 绑定到已消失的网卡时必须返回空，让调用方回退 API 而不是拿旧地址当现值。
+func TestBoundAddrNeedsExistingIface(t *testing.T) {
+	resetPublicIPState()
+
+	setBinding(family4, ipBinding{iface: "nosuchiface0", addr: "1.2.3.4"})
+	if got := boundAddr(family4); got != "" {
+		t.Fatalf("网卡不存在时应返回空，实际 %q", got)
+	}
+
+	setBinding(family4, ipBinding{})
+	if got := boundAddr(family4); got != "" {
+		t.Fatalf("未绑定时应返回空，实际 %q", got)
+	}
+}
+
+func TestContainsAddr(t *testing.T) {
+	addrs := []string{"1.1.1.1", "2.2.2.2"}
+	if !containsAddr(addrs, "2.2.2.2") || containsAddr(addrs, "3.3.3.3") {
+		t.Fatal("containsAddr 判定错误")
 	}
 }
