@@ -3,7 +3,6 @@
     <div class="sb-page-head">
       <div>
         <h4><i class="bi bi-gear-wide-connected"></i> 订阅配置</h4>
-        <div class="sb-subtitle">客户端分流配置模板 · 启用中的模板会用于生成订阅</div>
       </div>
     </div>
 
@@ -110,9 +109,9 @@
     <!-- Mihomo 配置编辑模态框 -->
     <div class="modal fade" id="mihomoConfigModal" tabindex="-1" ref="mihomoModalRef">
       <div class="modal-dialog modal-xl modal-dialog-scrollable">
-        <div class="modal-content">
+        <div class="modal-content sb-editor">
           <div class="modal-header">
-            <h5 class="modal-title">{{ editingMihomo.id ? '编辑' : '新增' }} Mihomo 配置</h5>
+            <h5 class="modal-title"><i class="bi bi-box"></i>{{ editingMihomo.id ? '编辑' : '新增' }} Mihomo 配置</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
           </div>
           <div class="modal-body">
@@ -129,6 +128,18 @@
             </div>
 
             <!-- 配置模块手风琴 -->
+            <!-- 区段快速跳转 -->
+            <div class="sb-section-nav">
+              <button
+                v-for="sec in mihomoSections"
+                :key="sec.id"
+                type="button"
+                class="sb-section-chip"
+                :class="{ active: activeMihomoSection === sec.id }"
+                @click="openConfigSection(sec.id)"
+              >{{ sec.label }}</button>
+            </div>
+
             <div class="accordion" id="mihomoAccordion">
               <!-- 基础设置 -->
               <div class="accordion-item">
@@ -534,9 +545,9 @@
     <!-- SingBox 配置编辑模态框 -->
     <div class="modal fade" id="singboxConfigModal" tabindex="-1" ref="singboxModalRef">
       <div class="modal-dialog modal-xl modal-dialog-scrollable">
-        <div class="modal-content">
+        <div class="modal-content sb-editor">
           <div class="modal-header">
-            <h5 class="modal-title">{{ editingSingBox.id ? '编辑' : '新增' }} SingBox 配置</h5>
+            <h5 class="modal-title"><i class="bi bi-box-seam"></i>{{ editingSingBox.id ? '编辑' : '新增' }} SingBox 配置</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
           </div>
           <div class="modal-body">
@@ -553,6 +564,18 @@
             </div>
 
             <!-- 配置模块手风琴 -->
+            <!-- 区段快速跳转 -->
+            <div class="sb-section-nav">
+              <button
+                v-for="sec in singboxSections"
+                :key="sec.id"
+                type="button"
+                class="sb-section-chip"
+                :class="{ active: activeSingBoxSection === sec.id }"
+                @click="openConfigSection(sec.id)"
+              >{{ sec.label }}</button>
+            </div>
+
             <div class="accordion" id="singboxAccordion">
               <!-- Log 日志设置 -->
               <div class="accordion-item">
@@ -950,7 +973,7 @@
     <!-- Mihomo 策略组编辑弹框 -->
     <div class="modal fade" id="proxyGroupEditorModal" tabindex="-1" ref="proxyGroupEditorRef">
       <div class="modal-dialog modal-lg">
-        <div class="modal-content">
+        <div class="modal-content sb-editor">
           <div class="modal-header">
             <h5 class="modal-title">编辑策略组</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -1050,7 +1073,7 @@
     <!-- Mihomo 规则集编辑弹框 -->
     <div class="modal fade" id="ruleProviderEditorModal" tabindex="-1" ref="ruleProviderEditorRef">
       <div class="modal-dialog modal-lg">
-        <div class="modal-content">
+        <div class="modal-content sb-editor">
           <div class="modal-header">
             <h5 class="modal-title">编辑规则集</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -1112,7 +1135,7 @@
     <!-- Mihomo 路由规则编辑弹框 -->
     <div class="modal fade" id="mihomoRuleEditorModal" tabindex="-1" ref="mihomoRuleEditorRef">
       <div class="modal-dialog modal-lg">
-        <div class="modal-content">
+        <div class="modal-content sb-editor">
           <div class="modal-header">
             <h5 class="modal-title">编辑路由规则</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -1217,7 +1240,7 @@
     <!-- SingBox DNS服务器编辑弹框 -->
     <div class="modal fade" id="dnsServerEditorModal" tabindex="-1" ref="dnsServerEditorRef">
       <div class="modal-dialog modal-lg">
-        <div class="modal-content">
+        <div class="modal-content sb-editor">
           <div class="modal-header">
             <h5 class="modal-title">编辑 DNS 服务器</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -1312,7 +1335,7 @@
     <!-- 域名条目编辑弹框 -->
     <div class="modal fade" id="hostEntryEditorModal" tabindex="-1" ref="hostEntryEditorRef">
       <div class="modal-dialog">
-        <div class="modal-content">
+        <div class="modal-content sb-editor">
           <div class="modal-header">
             <h5 class="modal-title">{{ editingHostEntryDomain !== null ? '编辑域名映射' : '添加域名映射' }}</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -1341,7 +1364,7 @@
     <!-- SingBox DNS规则编辑弹框 -->
     <div class="modal fade" id="dnsRuleEditorModal" tabindex="-1" ref="dnsRuleEditorRef">
       <div class="modal-dialog modal-lg">
-        <div class="modal-content">
+        <div class="modal-content sb-editor">
           <div class="modal-header">
             <h5 class="modal-title">编辑 DNS 规则</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -1407,7 +1430,7 @@
     <!-- SingBox 策略组编辑弹框 -->
     <div class="modal fade" id="singboxGroupEditorModal" tabindex="-1" ref="singboxGroupEditorRef">
       <div class="modal-dialog modal-lg">
-        <div class="modal-content">
+        <div class="modal-content sb-editor">
           <div class="modal-header">
             <h5 class="modal-title">编辑策略组</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -1464,7 +1487,7 @@
     <!-- SingBox 路由规则编辑弹框 -->
     <div class="modal fade" id="singboxRouteRuleEditorModal" tabindex="-1" ref="singboxRouteRuleEditorRef">
       <div class="modal-dialog modal-lg">
-        <div class="modal-content">
+        <div class="modal-content sb-editor">
           <div class="modal-header">
             <h5 class="modal-title">编辑路由规则</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -1567,7 +1590,7 @@
     <!-- SingBox 规则集编辑弹框 -->
     <div class="modal fade" id="singboxRuleSetEditorModal" tabindex="-1" ref="singboxRuleSetEditorRef">
       <div class="modal-dialog modal-lg">
-        <div class="modal-content">
+        <div class="modal-content sb-editor">
           <div class="modal-header">
             <h5 class="modal-title">编辑规则集</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -1609,7 +1632,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
-import { Modal } from 'bootstrap'
+import { Modal, Collapse } from 'bootstrap'
 import { getSubscriptionConfigs, saveSubscriptionConfigs } from '@/api'
 
 // Mihomo 配置接口
@@ -2056,6 +2079,40 @@ const editingSingBox = reactive<SingBoxConfig>(getDefaultSingBoxConfig())
 const loading = ref(false)
 const saving = ref(false)
 
+// 两种核心配置的区段（弹框顶部标签，点击展开并滚动到该区段）
+const mihomoSections = [
+  { id: 'mihomoBasic', label: '基础' },
+  { id: 'mihomoSniffer', label: '嗅探' },
+  { id: 'mihomoTun', label: 'TUN' },
+  { id: 'mihomoDns', label: 'DNS' },
+  { id: 'mihomoProxyGroups', label: '策略组' },
+  { id: 'mihomoRuleProviders', label: '规则集' },
+  { id: 'mihomoRules', label: '规则' },
+]
+const singboxSections = [
+  { id: 'singboxLog', label: '日志' },
+  { id: 'singboxDns', label: 'DNS' },
+  { id: 'singboxDnsServers', label: 'DNS 服务器' },
+  { id: 'singboxDnsRules', label: 'DNS 规则' },
+  { id: 'singboxInbound', label: '入站' },
+  { id: 'singboxOutbound', label: '策略组' },
+  { id: 'singboxRoute', label: '路由' },
+  { id: 'singboxRuleSets', label: '规则集' },
+  { id: 'singboxRouteRules', label: '路由规则' },
+  { id: 'singboxExperimental', label: '实验性' },
+]
+const activeMihomoSection = ref('mihomoBasic')
+const activeSingBoxSection = ref('singboxLog')
+
+// 展开指定区段并滚动到它（手风琴带 data-bs-parent，其它区段会自动收起）
+const openConfigSection = (id: string) => {
+  const panel = document.getElementById(id)
+  if (!panel) return
+  Collapse.getOrCreateInstance(panel, { toggle: false }).show()
+  const item = panel.closest('.accordion-item') as HTMLElement | null
+  if (item) item.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
 // 初始化
 onMounted(async () => {
   if (mihomoModalRef.value) {
@@ -2064,7 +2121,15 @@ onMounted(async () => {
   if (singboxModalRef.value) {
     singboxModal = new Modal(singboxModalRef.value)
   }
-  
+
+  // 手风琴展开时同步高亮顶部区段标签
+  document.querySelectorAll<HTMLElement>('#mihomoAccordion .accordion-collapse').forEach((el) => {
+    el.addEventListener('show.bs.collapse', () => { activeMihomoSection.value = el.id })
+  })
+  document.querySelectorAll<HTMLElement>('#singboxAccordion .accordion-collapse').forEach((el) => {
+    el.addEventListener('show.bs.collapse', () => { activeSingBoxSection.value = el.id })
+  })
+
   // 从 API 加载配置
   await loadConfigs()
 })
@@ -2797,18 +2862,6 @@ const removeSingBoxRuleSet = (index: number) => {
 
 .card {
   transition: all 0.2s ease;
-}
-
-.card:hover {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-}
-
-.border-primary {
-  border-width: 2px !important;
-}
-
-.accordion-button:not(.collapsed) {
-  background-color: rgba(102, 126, 234, 0.1);
 }
 
 .font-monospace {

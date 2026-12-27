@@ -1,59 +1,38 @@
 <template>
   <div id="app">
-    <!-- 导航栏 - 仅登录后显示 -->
-    <nav v-if="isLoggedIn" class="navbar navbar-expand-lg">
-      <div class="container-fluid">
-        <a class="navbar-brand" href="#">SBoard</a>
-        <button class="navbar-toggler" type="button" @click="navCollapsed = !navCollapsed">
-          <span class="navbar-toggler-icon"></span>
-        </button>
-        <div class="navbar-collapse" :class="{ collapse: navCollapsed, show: !navCollapsed }" id="navbarNav">
-          <ul class="navbar-nav me-auto">
-            <li class="nav-item">
-              <router-link class="nav-link" :class="{ active: $route.path === '/users' }" to="/users" @click="closeNav">
-                <i class="bi bi-people"></i> 用户管理
-              </router-link>
-            </li>
-            <li class="nav-item">
-              <router-link class="nav-link" :class="{ active: $route.path === '/nodes' }" to="/nodes" @click="closeNav">
-                <i class="bi bi-diagram-3"></i> 节点管理
-              </router-link>
-            </li>
-            <li class="nav-item">
-              <router-link class="nav-link" :class="{ active: $route.path === '/servers' }" to="/servers" @click="closeNav">
-                <i class="bi bi-hdd-stack"></i> 服务器管理
-              </router-link>
-            </li>
-            <li class="nav-item">
-              <router-link class="nav-link" :class="{ active: $route.path === '/subscription-config' }" to="/subscription-config" @click="closeNav">
-                <i class="bi bi-gear-wide-connected"></i> 订阅配置
-              </router-link>
-            </li>
-            <li class="nav-item">
-              <router-link class="nav-link" :class="{ active: $route.path === '/external-nodes' }" to="/external-nodes" @click="closeNav">
-                <i class="bi bi-globe2"></i> 外部节点
-              </router-link>
-            </li>
-          </ul>
-          <ul class="navbar-nav">
-            <li class="nav-item dropdown">
-              <a class="nav-link dropdown-toggle" href="#" role="button" @click.prevent="dropdownOpen = !dropdownOpen">
-                <i class="bi bi-person-circle"></i> 管理员
-              </a>
-              <ul class="dropdown-menu dropdown-menu-end" :class="{ show: dropdownOpen }">
-                <li><a class="dropdown-item" href="#" @click.prevent="openAccountSettings">
-                  <i class="bi bi-gear"></i> 账户设置
-                </a></li>
-                <li><hr class="dropdown-divider"></li>
-                <li><a class="dropdown-item" href="#" @click.prevent="handleLogout">
-                  <i class="bi bi-box-arrow-right"></i> 退出登录
-                </a></li>
-              </ul>
-            </li>
-          </ul>
+    <!-- 顶部 tag 导航 - 仅登录后显示 -->
+    <header v-if="isLoggedIn" class="sb-topbar">
+      <div class="sb-topbar-inner">
+        <router-link class="sb-brand" to="/servers">SBoard</router-link>
+        <nav class="sb-tags">
+          <router-link
+            v-for="item in navItems"
+            :key="item.to"
+            class="sb-tag"
+            :class="{ active: route.path === item.to }"
+            :to="item.to"
+          >
+            <i :class="item.icon"></i><span>{{ item.label }}</span>
+          </router-link>
+        </nav>
+        <div class="sb-user">
+          <button type="button" class="sb-user-btn" @click.stop="dropdownOpen = !dropdownOpen">
+            <i class="bi bi-person-circle"></i>
+            <span class="sb-user-name">管理员</span>
+            <i class="bi bi-chevron-down sb-caret" :class="{ open: dropdownOpen }"></i>
+          </button>
+          <div v-if="dropdownOpen" class="sb-user-menu">
+            <button type="button" class="sb-user-item" @click="openAccountSettings">
+              <i class="bi bi-gear"></i> 账户设置
+            </button>
+            <div class="sb-user-sep"></div>
+            <button type="button" class="sb-user-item danger" @click="handleLogout">
+              <i class="bi bi-box-arrow-right"></i> 退出登录
+            </button>
+          </div>
         </div>
       </div>
-    </nav>
+    </header>
 
     <!-- 主内容区 -->
     <router-view @login-success="onLoginSuccess"></router-view>
@@ -323,14 +302,15 @@ const route = useRoute()
 // 登录状态
 const isLoggedIn = ref(!!localStorage.getItem('token'))
 
-// 导航栏状态
-const navCollapsed = ref(true)
+// 顶部 tag 导航
+const navItems = [
+  { to: '/users', label: '用户管理', icon: 'bi bi-people' },
+  { to: '/nodes', label: '节点管理', icon: 'bi bi-diagram-3' },
+  { to: '/servers', label: '服务器管理', icon: 'bi bi-hdd-stack' },
+  { to: '/subscription-config', label: '订阅配置', icon: 'bi bi-gear-wide-connected' },
+  { to: '/external-nodes', label: '外部节点', icon: 'bi bi-globe2' },
+]
 const dropdownOpen = ref(false)
-
-const closeNav = () => {
-  navCollapsed.value = true
-  dropdownOpen.value = false
-}
 
 const openAccountSettings = () => {
   dropdownOpen.value = false
@@ -345,7 +325,7 @@ const handleLogout = () => {
 // 点击页面其他地方关闭下拉菜单
 const handleClickOutside = (e: MouseEvent) => {
   const target = e.target as HTMLElement
-  if (!target.closest('.dropdown')) {
+  if (!target.closest('.sb-user')) {
     dropdownOpen.value = false
   }
 }

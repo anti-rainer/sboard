@@ -1063,8 +1063,13 @@ hr {
 .sb-form-section .form-label { margin-bottom: 0.3rem; }
 .sb-form-section .row { --bs-gutter-x: 0.65rem; --bs-gutter-y: 0.55rem; }
 
-/* 弹框内滚动条收细，避免在窄屏上过于突兀 */
-.modal-body { scrollbar-width: thin; }
+/* 弹框内滚动条收细，避免在窄屏上过于突兀。
+   Chrome 109+ 设了 scrollbar-width 后就不再用 ::-webkit-scrollbar 的样式，
+   必须同时给 scrollbar-color，否则深色模式下是刺眼的白条。 */
+.modal-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sb-border-strong) transparent;
+}
 .modal-body::-webkit-scrollbar { width: 6px; height: 6px; }
 .modal-body::-webkit-scrollbar-thumb {
   background: var(--sb-border);
@@ -1626,3 +1631,338 @@ pre code {
 .sb-upgrade-dot + .sb-agent-ver {
   margin-left: 6px;
 }
+
+/* ==========================================================================
+   顶部 tag 导航
+   ========================================================================== */
+.sb-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 1030;
+  background: color-mix(in srgb, var(--sb-surface) 88%, transparent);
+  backdrop-filter: saturate(180%) blur(14px);
+  -webkit-backdrop-filter: saturate(180%) blur(14px);
+  border-bottom: 1px solid var(--sb-border);
+}
+
+.sb-topbar-inner {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 1rem;
+}
+
+.sb-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 0 0 auto;
+  font-weight: 700;
+  font-size: 1.0625rem;
+  letter-spacing: -0.02em;
+  color: var(--sb-text);
+  text-decoration: none;
+}
+
+.sb-brand::before {
+  content: "";
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 7px;
+  background: linear-gradient(135deg, var(--sb-accent), #22d3ee);
+  box-shadow: 0 2px 8px var(--sb-accent-ring);
+}
+
+.sb-tags {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.1rem 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sb-tags::-webkit-scrollbar { display: none; }
+
+.sb-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  flex: 0 0 auto;
+  padding: 0.32rem 0.75rem;
+  border: 1px solid var(--sb-border);
+  border-radius: var(--sb-radius-pill);
+  background: var(--sb-surface-2);
+  color: var(--sb-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 550;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: color var(--sb-dur) var(--sb-ease),
+    background var(--sb-dur) var(--sb-ease),
+    border-color var(--sb-dur) var(--sb-ease),
+    box-shadow var(--sb-dur) var(--sb-ease);
+}
+
+.sb-tag i { font-size: 0.92rem; opacity: 0.85; }
+
+.sb-tag:hover {
+  color: var(--sb-text);
+  background: var(--sb-surface-3);
+  border-color: var(--sb-border-strong);
+}
+
+.sb-tag.active {
+  color: #fff;
+  background: var(--sb-accent);
+  border-color: transparent;
+  font-weight: 600;
+  box-shadow: 0 4px 12px var(--sb-accent-ring);
+}
+
+.sb-tag.active i { opacity: 1; }
+
+@media (prefers-color-scheme: dark) {
+  .sb-tag.active { color: #0a0f1c; }
+}
+
+/* 右侧账户菜单 */
+.sb-user {
+  position: relative;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.sb-user-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.32rem 0.7rem;
+  border: 1px solid var(--sb-border);
+  border-radius: var(--sb-radius-pill);
+  background: var(--sb-surface-2);
+  color: var(--sb-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 550;
+  line-height: 1.3;
+  transition: color var(--sb-dur) var(--sb-ease),
+    background var(--sb-dur) var(--sb-ease),
+    border-color var(--sb-dur) var(--sb-ease);
+}
+
+.sb-user-btn:hover {
+  color: var(--sb-text);
+  background: var(--sb-surface-3);
+  border-color: var(--sb-border-strong);
+}
+
+.sb-caret {
+  font-size: 0.68rem;
+  opacity: 0.7;
+  transition: transform var(--sb-dur) var(--sb-ease);
+}
+
+.sb-caret.open { transform: rotate(180deg); }
+
+.sb-user-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.45rem);
+  z-index: 1040;
+  min-width: 10.5rem;
+  padding: 0.3rem;
+  background: var(--sb-surface);
+  border: 1px solid var(--sb-border);
+  border-radius: var(--sb-radius);
+  box-shadow: var(--sb-shadow-md);
+}
+
+.sb-user-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border: 0;
+  border-radius: var(--sb-radius-sm);
+  background: transparent;
+  color: var(--sb-text);
+  font-size: 0.85rem;
+  text-align: left;
+}
+
+.sb-user-item:hover { background: var(--sb-surface-3); }
+.sb-user-item.danger:hover { color: var(--sb-danger); background: var(--sb-danger-soft); }
+
+.sb-user-sep {
+  height: 1px;
+  margin: 0.25rem 0.3rem;
+  background: var(--sb-border);
+}
+
+@media (max-width: 720px) {
+  .sb-topbar-inner { flex-wrap: wrap; row-gap: 0.4rem; padding: 0.45rem 0.75rem; }
+  .sb-tags { order: 3; flex-basis: 100%; }
+  .sb-user-name { display: none; }
+}
+
+/* ==========================================================================
+   配置编辑器（订阅配置里两种核心的编辑弹框）
+   ========================================================================== */
+.sb-editor .modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.sb-editor .modal-title i { color: var(--sb-accent); }
+
+/* 区段标签：吸在滚动区顶部（-1.15rem 抵消 modal-body 的 padding-top，
+   否则吸附后上方会露出一条滚动内容） */
+.sb-section-nav {
+  position: sticky;
+  top: -1.15rem;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0 -1.25rem 0.85rem;
+  padding: 0.6rem 1.25rem;
+  background: var(--sb-surface);
+  border-bottom: 1px solid var(--sb-border);
+}
+
+.sb-section-chip {
+  padding: 0.26rem 0.65rem;
+  border: 1px solid var(--sb-border);
+  border-radius: var(--sb-radius-pill);
+  background: var(--sb-surface-2);
+  color: var(--sb-text-muted);
+  font-size: 0.78rem;
+  font-weight: 550;
+  line-height: 1.35;
+  transition: color var(--sb-dur) var(--sb-ease),
+    background var(--sb-dur) var(--sb-ease),
+    border-color var(--sb-dur) var(--sb-ease);
+}
+
+.sb-section-chip:hover {
+  color: var(--sb-text);
+  background: var(--sb-surface-3);
+  border-color: var(--sb-border-strong);
+}
+
+.sb-section-chip.active {
+  color: #fff;
+  background: var(--sb-accent);
+  border-color: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  .sb-section-chip.active { color: #0a0f1c; }
+}
+
+/* 手风琴 → 分区卡片 */
+.sb-editor .accordion-item {
+  margin-bottom: 0.65rem;
+  background: var(--sb-surface);
+  border: 1px solid var(--sb-border);
+  border-radius: var(--sb-radius);
+  overflow: hidden;
+  scroll-margin-top: 4.5rem;
+}
+
+.sb-editor .accordion-item:last-child { margin-bottom: 0; }
+.sb-editor .accordion-header { margin: 0; }
+
+.sb-editor .accordion-button {
+  display: flex;
+  align-items: center;
+  padding: 0.66rem 0.85rem;
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: var(--sb-text);
+  background: var(--sb-surface-2);
+  box-shadow: none !important;
+}
+
+.sb-editor .accordion-button:not(.collapsed) {
+  color: var(--sb-accent);
+  background: var(--sb-accent-soft);
+}
+
+/* 自绘箭头：跟随文字颜色，深浅色都看得见 */
+.sb-editor .accordion-button::after {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-left: auto;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  background-image: none;
+  transform: rotate(45deg);
+  opacity: 0.65;
+  transition: transform var(--sb-dur) var(--sb-ease);
+}
+
+.sb-editor .accordion-button:not(.collapsed)::after {
+  transform: rotate(-135deg);
+}
+
+.sb-editor .modal-body { padding-bottom: 1.5rem; }
+
+.sb-editor .accordion-body { padding: 0.9rem 0.9rem 1rem; }
+
+/* 区段内的小分组标题（原 h6） */
+.sb-editor .accordion-body > h6 {
+  margin: 1rem 0 0.55rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--sb-border);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--sb-text-subtle);
+}
+
+.sb-editor .accordion-body > h6:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* 填充式输入：去掉硬边框，靠底色 + 1px 内描边界定边界 */
+.sb-editor .form-control,
+.sb-editor .form-select,
+.sb-editor .input-group-text {
+  background-color: var(--sb-surface-3);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sb-border) 70%, transparent);
+}
+
+.sb-editor .form-control:hover,
+.sb-editor .form-select:hover {
+  background-color: color-mix(in srgb, var(--sb-surface-3) 65%, var(--sb-border));
+}
+
+.sb-editor .form-control:focus,
+.sb-editor .form-select:focus {
+  background-color: var(--sb-surface);
+  border-color: var(--sb-accent);
+  box-shadow: 0 0 0 3px var(--sb-accent-ring);
+}
+
+.sb-editor .form-control:focus:hover,
+.sb-editor .form-select:focus:hover {
+  background-color: var(--sb-surface);
+}
+
+.sb-editor .form-control:disabled,
+.sb-editor .form-control[readonly] {
+  background-color: var(--sb-surface-2);
+  color: var(--sb-text-muted);
+}
+
+.sb-editor textarea.form-control { line-height: 1.5; }
